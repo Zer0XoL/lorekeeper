@@ -148,6 +148,11 @@ const SPEC = {
   'decision edit': { pos: 1, val: ['version', 'title', 'decider', 'due', 'reversibility'], bool: ['no-due', 'no-reversibility'], req: ['version'] },
   'comment add': { pos: 0, val: ['idempotency-key', 'item', 'story', 'decision', 'body'], req: ['idempotency-key', 'body'] },
   'comment ls': { pos: 0, val: ['item', 'story', 'decision'] },
+  // The agent channel (Reeve's docs/agent-channel.md, kb/ADR-0034): what a skill sends and reads. Binding a session and
+  // releasing a held message are the person's, and the bridge runs beside herdr: none of them is a skill's.
+  'channel send': { pos: 0, val: ['to', 'item', 'kind', 'answer', 'session', 'body', 'idempotency-key'], req: ['body'] },
+  'channel ls': { pos: 0, val: ['item', 'person', 'limit'], bool: ['inbox'] },
+  'channel show': { pos: 1 },
   search: { pos: 1, variadic: true },
   apply: { pos: 1 }, // `reeve apply <FILE>` (GRA-66): a plan, YAML or JSON (the fake reads JSON only); `-` reads stdin // `reeve search <TEXT>...`: several words are one phrase
   'sprint show': { pos: 0, max: 1 }, // `reeve sprint show [<ID>]`
@@ -185,14 +190,18 @@ for (let i = cmd.split(' ').length; i < words.length; i++) {
   else if ((spec.val || []).includes(name) || (spec.rep || []).includes(name)) {
     if (i + 1 >= words.length) usage(`a value is required for '--${name}'`);
     const v = words[++i];
-    if (v.length > 1 && v.startsWith('-') && !(cmd === 'comment add' && name === 'body')) usage(`unexpected argument '${v.split(/\s/)[0]} ' found`);
+    if (v.length > 1 && v.startsWith('-') && !((cmd === 'comment add' || cmd === 'channel send') && name === 'body')) usage(`unexpected argument '${v.split(/\s/)[0]} ' found`);
     if ((spec.rep || []).includes(name)) (f[name] ||= []).push(v); else f[name] = v;
   } else usage(`unexpected argument '--${name}' found`);
 }
 if (spec.variadic ? pos.length < spec.pos : pos.length < spec.pos || pos.length > (spec.max ?? spec.pos)) usage(`reeve ${cmd} takes ${spec.pos} positional argument(s), got ${pos.length}`);
 for (const r of spec.req || []) if (!(r in f)) usage(`the following required arguments were not provided: --${r}`);
 if (spec === DISCOVERY && !f.complete && !f.reopen) usage('pass --complete or --reopen');
-if (f.kind && !['story', 'bug', 'chore'].includes(f.kind)) usage(`invalid value '${f.kind}' for '--kind'`);
+if (cmd === 'channel send') {
+  if (f.kind !== undefined && !['ask', 'note', 'status'].includes(f.kind)) usage(`invalid value '${f.kind}' for '--kind <KIND>'\n  [possible values: ask, note, status]`);
+  if (f.kind !== undefined && f.answer !== undefined) usage("the argument '--kind <KIND>' cannot be used with '--answer <ANSWER>'");
+  if (f.to === undefined && f.answer === undefined) usage('the following required arguments were not provided:\n  --to <TO>');
+} else if (f.kind && !['story', 'bug', 'chore'].includes(f.kind)) usage(`invalid value '${f.kind}' for '--kind'`);
 if (f.promised !== undefined && !['this-sprint', 'next-sprint', 'overdue', 'any'].includes(f.promised)) usage(`invalid value '${f.promised}' for '--promised <PROMISED>'\n  [possible values: this-sprint, next-sprint, overdue, any]`);
 // clap's group on `story promise` and `epic promise`: --on, --to or --clear, and --clear alone; --on a shortcut or YYYY-MM-DD.
 const ON = '--on <this-sprint|next-sprint|YYYY-MM-DD>';
@@ -1263,6 +1272,50 @@ const byKeyNumber = (a, b) => Number(a.split('-')[1]) - Number(b.split('-')[1]);
     ok(thread(on));
   },
   'comment ls': () => ok(thread(target())),
+  // POST /channel/messages as the caller (dan): an answer goes to its ask's sender, on its thread and item; a retried
+  // key answers the message it made. The fake runs outside herdr, so a message is sent by `person` with no session.
+  'channel send': () => {
+    const body = f.body.trim();
+    if (!body) error('validation', 'the message is empty');
+    if (body.length > 8000) error('validation', 'the message is longer than 8000 characters');
+    const sent = withState((st) => {
+      const msgs = (st.messages ||= []);
+      const key = f['idempotency-key'] !== undefined ? `channel ${f['idempotency-key']}` : null;
+      if (key && key in st.creates) return msgs.find((m) => m.id === st.creates[key]);
+      const asked = f.answer !== undefined ? msgs.find((m) => String(m.id) === f.answer) : null;
+      if (f.answer !== undefined && !asked) return { refusal: `message ${f.answer} is not in this channel` };
+      const id = st.next++;
+      const m = {
+        id, thread: asked ? asked.thread : id, answers: asked ? asked.id : null,
+        item: asked ? asked.item : f.item ?? null,
+        from: 'dan@example.com', from_agent: 'person', from_session: null,
+        to: asked ? asked.from : f.to.trim().toLowerCase(), to_session: f.session ?? (asked ? asked.from_session : null),
+        kind: asked ? 'answer' : f.kind ?? 'note', body, at: NOW,
+        delivery: 'waiting', delivered_to: null, delivered_at: null, failure: null,
+      };
+      msgs.push(m);
+      if (key) st.creates[key] = id;
+      return m;
+    });
+    if (sent.refusal) error('validation', sent.refusal);
+    ok(sent);
+  },
+  // GET /channel/messages: newest first; --inbox is the caller's still to be delivered.
+  'channel ls': () => {
+    const limit = f.limit !== undefined ? Number(f.limit) : 50;
+    const msgs = (state.messages || []).filter((m) => (f.item === undefined || m.item === f.item)
+      && (f.person === undefined || m.from === f.person || m.to === f.person)
+      && (!f.inbox || (m.to === 'dan@example.com' && ['waiting', 'released'].includes(m.delivery))));
+    ok(msgs.sort((a, b) => b.id - a.id).slice(0, limit));
+  },
+  // GET /channel/threads/{id}: any message's thread, oldest first, with whom its unanswered asks wait on.
+  'channel show': () => {
+    const msgs = state.messages || [];
+    const one = msgs.find((m) => String(m.id) === p0) || error('not_found', 'not found');
+    const thread = msgs.filter((m) => m.thread === one.thread).sort((a, b) => a.id - b.id);
+    const waiting_on = [...new Set(thread.filter((m) => m.kind === 'ask' && !thread.some((x) => x.answers === m.id)).map((m) => m.to))];
+    ok({ thread: one.thread, item: thread[0].item, messages: thread, waiting_on });
+  },
   // GET /attachments/{id}, written to <dir>/<id>.<ext> (the ext from the stored type); an unknown id is not_found.
   'attachment get': () => {
     if (p0.toLowerCase() !== SHOT_ID) error('not_found', `no attachment ${p0}`);
