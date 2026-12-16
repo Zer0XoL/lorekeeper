@@ -23,7 +23,8 @@
     { "bind": "template", "argv": ["template", "create", "--level", "initiative", "--name", "Skill smoke scenario", "--body-file", "{{files.brief}}", "--json"] },
     { "bind": "bet_template", "argv": ["template", "create", "--level", "initiative", "--name", "Skill smoke bet", "--body", "Seeded by the skill smoke.", "--json"] },
     { "argv": ["template", "create", "--level", "epic", "--name", "Skill smoke outline", "--body", "Seeded by the skill smoke.", "--json"] },
-    { "argv": ["template", "default", "{{template.id}}", "--json"] }
+    { "argv": ["template", "default", "{{template.id}}", "--json"] },
+    { "bind": "me", "argv": ["auth", "status", "--json"] }
   ],
   "entries": [
     {
@@ -381,6 +382,32 @@
       ],
       "reads": ["value.id", "value.level", "value.name", "value.body", "value.is_default", "value.version"],
       "types": { "value.id": "number", "value.level": "string", "value.name": "string", "value.body": "string", "value.is_default": "boolean", "value.version": "number" }
+    },
+    {
+      "row": "`reeve channel send --to <email> --item <KEY> --kind ask|note|status --body <text> --idempotency-key <key> --json`",
+      "bind": "ask",
+      "argv": ["channel", "send", "--to", "{{me.email}}", "--item", "{{story.key}}", "--kind", "ask", "--body", "Asked by the skill smoke.", "--idempotency-key", "talking-to-teammates:{{story.key}}:{{run_id}}:1", "--json"],
+      "reads": ["value.id", "value.thread", "value.item", "value.to", "value.kind", "value.delivery"],
+      "types": { "value.id": "number", "value.thread": "number", "value.item": "string", "value.to": "string", "value.kind": "string", "value.delivery": "string" }
+    },
+    {
+      "row": "`reeve channel send --answer <id> --body <text> --idempotency-key <key> --json`",
+      "argv": ["channel", "send", "--answer", "{{ask.id}}", "--body", "Answered by the skill smoke.", "--idempotency-key", "talking-to-teammates:{{story.key}}:{{run_id}}:2", "--json"],
+      "reads": ["value.id", "value.answers", "value.thread", "value.to", "value.kind"],
+      "types": { "value.id": "number", "value.answers": "number", "value.thread": "number", "value.to": "string", "value.kind": "string" }
+    },
+    {
+      "row": "`reeve channel show <id> --json`",
+      "argv": ["channel", "show", "{{ask.id}}", "--json"],
+      "reads": ["value.thread", "value.item", "value.messages[].id", "value.messages[].from", "value.messages[].from_agent", "value.messages[].to", "value.messages[].kind", "value.messages[].body", "value.messages[].at", "value.messages[].delivery", "value.waiting_on[]"],
+      "types": { "value.thread": "number", "value.item": "string|null", "value.messages[].id": "number", "value.messages[].from": "string", "value.messages[].from_agent": "string", "value.messages[].to": "string", "value.messages[].kind": "string", "value.messages[].body": "string", "value.messages[].at": "string", "value.messages[].delivery": "string", "value.waiting_on[]": "string" },
+      "may_be_empty": ["value.waiting_on[]"]
+    },
+    {
+      "row": "`reeve channel ls --item <KEY> --json`",
+      "argv": ["channel", "ls", "--item", "{{story.key}}", "--json"],
+      "reads": ["value[].id", "value[].thread", "value[].from", "value[].to", "value[].kind", "value[].body", "value[].at", "value[].delivery"],
+      "types": { "value[].id": "number", "value[].thread": "number", "value[].from": "string", "value[].to": "string", "value[].kind": "string", "value[].body": "string", "value[].at": "string", "value[].delivery": "string" }
     }
   ],
   "refusals": [

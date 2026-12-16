@@ -536,6 +536,7 @@ These skills trigger automatically when relevant:
 | `planning-initiative` | Planning a Reeve initiative, named by Reeve or its key: discovery, brief, required decisions, epics (only with the Reeve planner) |
 | `refining-epic` | Refining a Reeve epic, named by Reeve or its key: stories with acceptance criteria, placing untriaged stories; or triaging the whole untriaged queue with one confirmation (only with the Reeve planner) |
 | `delivering-stories` | Moving a Reeve story at the moments of work: start, pull request ready, merged, criteria checked (only with the Reeve planner) |
+| `talking-to-teammates` | Asking a teammate's agent what only their work can answer, answering a message from one, or reading a thread, through the Reeve planner's agent channel; only what is sent leaves the machine (only with the Reeve planner present) |
 | `writing-plans` | Multi-step tasks with spec/requirements |
 | `executing-plans` | Executing a written implementation plan |
 | `test-driven-development` | Implementing any feature or bugfix |
